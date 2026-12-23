@@ -15,7 +15,6 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   FLUTTER_VERSION: 3.47.7
-  PUB_HOSTED_URL: https://pub.flutter-io.cn
   ANDROID_NDK_VERSION: 28.2.13676358
   GRADLE_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
@@ -101,12 +100,13 @@ jobs:
           restore-keys: runtime-downloads-v1-
 
       - name: Build arm64 runtime bundle
+        id: runtime-build
         run: |
           bash runtime/build-runtime.sh arm64-v8a
           python3 -I tooling/check_runtime_bundle.py arm64
 
       - name: Save runtime download cache
-        if: always()
+        if: always() && (steps.runtime-build.outcome == 'success' || steps.runtime-build.outcome == 'failure')
         uses: actions/cache/save@v4
         with:
           path: runtime/.cache
