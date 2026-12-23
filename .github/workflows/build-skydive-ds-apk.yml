@@ -99,10 +99,17 @@ jobs:
             test/phone/skydive_lab_page_test.dart
 
       - name: Run Kotlin Skydive unit tests
-        working-directory: app/android
         run: |
-          ./gradlew :app:testArm64DebugUnitTest \
-            --tests "io.github.ccch1mneyyy.dsh_app.phone.skydive.*"
+          set -euo pipefail
+          (cd app && flutter build apk --debug --config-only --flavor arm64 --target-platform android-arm64)
+          sed -i 's|https\\://mirrors.cloud.tencent.com/gradle/|https\\://services.gradle.org/distributions/|g' app/android/gradle/wrapper/gradle-wrapper.properties
+          if [ ! -f app/android/gradlew ]; then
+            curl -fsSL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.3.1-bin.zip
+            unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+            (cd app/android && "$RUNNER_TEMP/gradle-9.3.1/bin/gradle" wrapper --gradle-version 9.3.1)
+          fi
+          chmod +x app/android/gradlew
+          (cd app/android && ./gradlew :app:testArm64DebugUnitTest --tests "io.github.ccch1mneyyy.dsh_app.phone.skydive.*")
 
       - name: Restore runtime download cache
         uses: actions/cache/restore@v4
