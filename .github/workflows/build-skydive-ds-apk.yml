@@ -32,7 +32,19 @@ jobs:
       - name: Ensure Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xz-utils gpgv curl python3 unzip
+          sudo apt-get install -y --no-install-recommends xz-utils gpgv curl python3 unzip fonts-noto-cjk fonts-noto-cjk-extra
+          mkdir -p "$RUNNER_TEMP/noto-cjk"
+          REG="$(find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' -print -quit)"
+          BOLD="$(find /usr/share/fonts -name 'NotoSansCJK-Bold.ttc' -print -quit)"
+          LIGHT="$(find /usr/share/fonts -name 'NotoSansCJK-Light.ttc' -print -quit)"
+          [ -n "$REG" ] && ln -sf "$REG" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Regular.ttc"
+          [ -n "$BOLD" ] && ln -sf "$BOLD" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Bold.ttc"
+          if [ -n "$LIGHT" ]; then
+            ln -sf "$LIGHT" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Light.ttc"
+          else
+            ln -sf "$REG" "$RUNNER_TEMP/noto-cjk/NotoSansCJK-Light.ttc"
+          fi
+          echo "DSH_TEST_FONT_DIR=$RUNNER_TEMP/noto-cjk" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
