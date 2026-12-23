@@ -83,9 +83,10 @@ class SkydiveController(
         /** Touches wait for the pointer to glide to them; otherwise it jumps and nothing waits. */
         val pointerGlides: Boolean = true,
         val taskCancellation: AtomicBoolean? = null,
+        val customSdUrl: String? = null,
     ) {
         override fun toString(): String =
-            "StartParams(captureMode=$captureMode, speed=$speed, model=$model, reasoning=$reasoning, once=$once, maxDurationSec=$maxDurationSec, initialPackage=$initialPackage, allowSettings=$allowSettings, uiContext=$uiContext, voiceEnabled=$voiceEnabled, voicePlayback=$voicePlayback, drawingEnabled=$drawingEnabled, overlayEnabled=$overlayEnabled)"
+            "StartParams(captureMode=$captureMode, speed=$speed, model=$model, reasoning=$reasoning, once=$once, maxDurationSec=$maxDurationSec, initialPackage=$initialPackage, allowSettings=$allowSettings, uiContext=$uiContext, voiceEnabled=$voiceEnabled, voicePlayback=$voicePlayback, drawingEnabled=$drawingEnabled, overlayEnabled=$overlayEnabled, hasCustomSdUrl=${!customSdUrl.isNullOrBlank()})"
     }
 
     /** How a text still being written wants to look, and where it wants to be if it has said so. */
@@ -269,8 +270,15 @@ class SkydiveController(
         speed: String = "default",
         model: String? = null,
         reasoning: String = "low",
+        customSdUrl: String? = null,
     ): Map<String, Any?> {
-        if (accessToken.isBlank() || accountId.isBlank()) {
+        val effectiveSdUrl = try {
+            SkydiveHandshakeClient.validateCustomSdUrl(customSdUrl) ?: DEFAULT_SD_URL
+        } catch (e: IllegalArgumentException) {
+            return probeFailure("invalid_custom_sd_url", e.message ?: "自定义协议桥地址无效")
+        }
+        val isOfficial = SkydiveHandshakeClient.isOfficialSdUrl(effectiveSdUrl)
+        if (isOfficial && (accessToken.isBlank() || accountId.isBlank())) {
             return probeFailure("missing_credentials", "请先登录有效的 ChatGPT 账号")
         }
         val resolvedModel = SkydiveHandshakeClient.resolveModel(speed, model)
@@ -282,7 +290,12 @@ class SkydiveController(
             enablePreviews = false,
             enableExtensions = false,
         )
-        val creds = SkydiveCredentials(accessToken, accountId)
+        // Never forward user ChatGPT OAuth tokens to a non-official custom bridge endpoint.
+        val creds = if (isOfficial) {
+            SkydiveCredentials(accessToken, accountId)
+        } else {
+            SkydiveCredentials(LOCAL_BRIDGE_TOKEN, LOCAL_BRIDGE_ACCOUNT_ID)
+        }
 
         val iceLatch = CountDownLatch(1)
         val createdLatch = CountDownLatch(1)
@@ -353,7 +366,7 @@ class SkydiveController(
         return try {
             val offerSdp = webrtc.createGatheredOfferSdp(ICE_GATHER_TIMEOUT_MS)
             val tHs = SystemClock.elapsedRealtime()
-            val resp = SkydiveHandshakeClient.createSession(creds, offerSdp, config)
+            val resp = SkydiveHandshakeClient.createSession(creds, offerSdp, config, sdUrl = effectiveSdUrl)
             handshakeMs = SystemClock.elapsedRealtime() - tHs
             handshakeSessionId = resp.sessionId
 
@@ -1121,7 +1134,18 @@ class SkydiveController(
             enablePreviews = true,
             enableExtensions = !params.once,
         )
-        val creds = SkydiveCredentials(params.accessToken, params.accountId)
+        val effectiveSdUrl = try {
+            SkydiveHandshakeClient.validateCustomSdUrl(params.customSdUrl) ?: DEFAULT_SD_URL
+        } catch (e: IllegalArgumentException) {
+            throw SessionStartException("invalid_custom_sd_url", e.message ?: "自定义协议桥地址无效")
+        }
+        val isOfficial = SkydiveHandshakeClient.isOfficialSdUrl(effectiveSdUrl)
+        // Never forward user ChatGPT OAuth tokens to a non-official custom bridge endpoint.
+        val creds = if (isOfficial) {
+            SkydiveCredentials(params.accessToken, params.accountId)
+        } else {
+            SkydiveCredentials(LOCAL_BRIDGE_TOKEN, LOCAL_BRIDGE_ACCOUNT_ID)
+        }
         val transportGenRef = AtomicLong(0L)
         val webrtc = createWebRtcSession(session, transportGenRef)
         val transportGen = session.transport.registerInFlight(webrtc)
@@ -1143,7 +1167,7 @@ class SkydiveController(
             if (session.stopping.get()) {
                 throw IllegalStateException("session_stopped")
             }
-            val handshake = SkydiveHandshakeClient.createSession(creds, offerSdp, config)
+            val handshake = SkydiveHandshakeClient.createSession(creds, offerSdp, config, sdUrl = effectiveSdUrl)
             if (session.stopping.get()) {
                 throw IllegalStateException("session_stopped")
             }
@@ -2759,7 +2783,13 @@ class SkydiveController(
             params: StartParams,
             micPermissionGranted: Boolean,
         ): Pair<String, String>? {
-            if (params.accessToken.isBlank() || params.accountId.isBlank()) {
+            val validatedSdUrl = try {
+                SkydiveHandshakeClient.validateCustomSdUrl(params.customSdUrl)
+            } catch (e: IllegalArgumentException) {
+                return "invalid_custom_sd_url" to (e.message ?: "自定义协议桥地址无效")
+            }
+            val needsOfficialAuth = validatedSdUrl == null || SkydiveHandshakeClient.isOfficialSdUrl(validatedSdUrl)
+            if (needsOfficialAuth && (params.accessToken.isBlank() || params.accountId.isBlank())) {
                 return "missing_credentials" to "请先登录有效的 ChatGPT 账号"
             }
             if (params.captureMode !in VALID_CAPTURE_MODES) {

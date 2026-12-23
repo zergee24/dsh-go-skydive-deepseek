@@ -36,6 +36,7 @@ class _SessionCard extends ConsumerWidget {
         (s) => (
           active: s.sessionActive,
           signedIn: s.credentials != null,
+          hasCustomUrl: s.hasCustomSdUrl,
           authBusy: s.authBusy,
           voice: s.voiceEnabled,
           mode: s.captureMode,
@@ -50,6 +51,7 @@ class _SessionCard extends ConsumerWidget {
     final l10n = context.l10n;
     final ready = _modeReady(s.mode, s.native, background);
     final idle = !s.active;
+    final canStart = s.signedIn || s.hasCustomUrl;
 
     final setup = Row(
       key: const ValueKey('setup'),
@@ -144,7 +146,7 @@ class _SessionCard extends ConsumerWidget {
                           voice: s.voice,
                           action: s.active
                               ? (stopping ? _MainAction.stopping : _MainAction.stop)
-                              : s.signedIn
+                              : canStart
                               ? _MainAction.start
                               : s.authBusy
                               ? _MainAction.signingIn
@@ -152,7 +154,7 @@ class _SessionCard extends ConsumerWidget {
                           ready: s.voice || value.text.trim().isNotEmpty,
                           onTap: s.active
                               ? onStop
-                              : s.signedIn
+                              : canStart
                               ? onStart
                               : onSignIn,
                         ),
@@ -602,6 +604,8 @@ class _Footnote extends ConsumerWidget {
         (s) => (
           active: s.sessionActive,
           signedIn: s.credentials != null,
+          hasCustomUrl: s.hasCustomSdUrl,
+          customUrl: s.customSdUrl.trim(),
           voice: s.voiceEnabled,
           live: s.activeVoiceEnabled && !s.micMuted,
           listening: s.callbackListening,
@@ -610,11 +614,13 @@ class _Footnote extends ConsumerWidget {
       ),
     );
     final l10n = context.l10n;
-    final signsIn = !s.signedIn && !s.active;
+    final signsIn = !s.signedIn && !s.hasCustomUrl && !s.active;
     final text = s.active
         ? (s.live ? l10n.skydiveVoiceSharing : l10n.skydiveSharing)
         : signsIn
         ? (s.listening ? l10n.skydiveLoginWaiting : s.notice ?? l10n.skydiveLoginHint)
+        : s.hasCustomUrl
+        ? '方案 B 自定义协议桥：${s.customUrl}'
         : (s.voice ? l10n.skydiveVoiceSubtitle : l10n.skydiveSubtitle);
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary);
     return Padding(

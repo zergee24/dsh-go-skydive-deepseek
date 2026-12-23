@@ -6,12 +6,15 @@ import java.io.IOException
 import java.io.InputStream
 import java.math.BigDecimal
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 
 const val DEFAULT_SD_URL = "https://chatgpt.com/realtime/sd"
+internal const val LOCAL_BRIDGE_TOKEN = "local-bridge"
+internal const val LOCAL_BRIDGE_ACCOUNT_ID = "local"
 
 data class SkydiveCredentials(
     val accessToken: String,
@@ -68,6 +71,49 @@ object SkydiveHandshakeClient {
     private const val FORBIDDEN_BODY_LIMIT = 300
     private const val HTTP_ERROR_BODY_LIMIT = 500
     private val MODEL_SLUG_REGEX = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
+
+    fun isOfficialSdUrl(url: String): Boolean {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("chatgpt.com", ignoreCase = true)
+    }
+
+    internal fun isPrivateOrLoopbackHost(rawHost: String): Boolean {
+        val host = rawHost.trim().trimStart('[').trimEnd(']').lowercase(Locale.ROOT)
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1") return true
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        val (a, b) = octets
+        return a == 127 ||
+            a == 10 ||
+            (a == 192 && b == 168) ||
+            (a == 172 && b in 16..31) ||
+            (a == 100 && b in 64..127)
+    }
+
+    fun validateCustomSdUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val uri = try {
+            URI(trimmed)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("自定义协议桥地址格式无效：$trimmed")
+        }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        val host = uri.host?.trim().orEmpty()
+        if (scheme != "http" && scheme != "https") {
+            throw IllegalArgumentException("仅支持 http:// 或 https:// 协议桥地址")
+        }
+        if (host.isEmpty()) {
+            throw IllegalArgumentException("自定义协议桥地址缺少主机名")
+        }
+        if (scheme == "http" && !isPrivateOrLoopbackHost(host)) {
+            throw IllegalArgumentException("公网地址必须使用 https://，仅本机或局域网允许 http://")
+        }
+        return trimmed
+    }
 
     fun isValidModelSlug(slug: String): Boolean = MODEL_SLUG_REGEX.matches(slug)
 

@@ -144,6 +144,7 @@ class SkydivePlugin :
                 val speed = call.argument<String>("speed") ?: "default"
                 val model = call.argument<String>("model")
                 val reasoning = call.argument<String>("reasoning") ?: "low"
+                val customSdUrl = call.argument<String>("customSdUrl")?.trim()?.takeIf { it.isNotEmpty() }
                 runAsync(shortControl = false, result = result) {
                     controller.probe(
                         accessToken = accessToken,
@@ -151,6 +152,7 @@ class SkydivePlugin :
                         speed = speed,
                         model = model,
                         reasoning = reasoning,
+                        customSdUrl = customSdUrl,
                     )
                 }
             }
@@ -256,6 +258,7 @@ class SkydivePlugin :
             pointerGlides = call.argument<Boolean>("pointerGlides") != false,
             drawingEnabled = call.argument<Boolean>("drawingEnabled") != false,
             overlayEnabled = call.argument<Boolean>("overlayEnabled") != false,
+            customSdUrl = call.argument<String>("customSdUrl")?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 

@@ -249,3 +249,115 @@ class _PasteCallbackSheetState extends State<_PasteCallbackSheet> {
     );
   }
 }
+
+class _CustomBridgeSheet extends ConsumerStatefulWidget {
+  const _CustomBridgeSheet();
+
+  @override
+  ConsumerState<_CustomBridgeSheet> createState() => _CustomBridgeSheetState();
+}
+
+class _CustomBridgeSheetState extends ConsumerState<_CustomBridgeSheet> {
+  late final TextEditingController _url;
+
+  @override
+  void initState() {
+    super.initState();
+    _url = TextEditingController(text: ref.read(skydiveStateProvider).customSdUrl);
+  }
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save(String value) async {
+    await ref.read(skydiveStateProvider.notifier).setCustomSdUrl(value);
+    if (!mounted) return;
+    Navigator.pop(context);
+    final trimmed = value.trim();
+    showBriefNotice(context, trimmed.isEmpty ? '已切回官方 ChatGPT Skydive' : '已保存自定义协议桥：$trimmed');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final colors = DshColors.of(context);
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SheetHeader('自定义协议桥 (方案 B)'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: kSheetGutter),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '填写后跳过 ChatGPT 登录，直连 DeepSeek Skydive 协议桥。公网地址必须使用 https://，本机或局域网允许 http://。\n'
+                    'Mac 局域网启动示例：node src/cli.mjs serve --host 0.0.0.0 --port 8787',
+                    style: text.bodySmall?.copyWith(color: colors.textTertiary),
+                  ),
+                  const SizedBox(height: 12),
+                  DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: _keyFill(context),
+                      shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusLg),
+                    ),
+                    child: TextField(
+                      key: const ValueKey('skydive-custom-bridge-input'),
+                      controller: _url,
+                      keyboardType: TextInputType.url,
+                      autocorrect: false,
+                      maxLines: 2,
+                      minLines: 1,
+                      style: text.bodyMedium,
+                      decoration: _bareInput(
+                        context,
+                        'http://127.0.0.1:8787/realtime/sd 或 http://192.168.x.x:8787/realtime/sd',
+                        const EdgeInsets.fromLTRB(16, 13, 16, 13),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FixButton(
+                        label: '填入本机桥 (127.0.0.1:8787)',
+                        onPressed: () => setState(() => _url.text = kLocalBridgeSdUrl),
+                      ),
+                      FixButton(
+                        label: '清空（切回官方）',
+                        onPressed: () => unawaited(_save('')),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _WideKey(label: '取消', onTap: () => Navigator.pop(context)),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _WideKey(label: '保存', filled: true, onTap: () => unawaited(_save(_url.text))),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

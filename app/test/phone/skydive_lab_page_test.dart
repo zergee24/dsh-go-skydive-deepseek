@@ -132,6 +132,7 @@ class _LabFakeChannel extends SkydiveChannel {
     bool overlayEnabled = true,
     bool pointerEnabled = true,
     bool pointerGlides = true,
+    String? customSdUrl,
   }) async {
     starts.add({
       'prompt': prompt,
@@ -193,6 +194,7 @@ class _LabFakeChannel extends SkydiveChannel {
     SkydiveSpeed speed = SkydiveSpeed.standard,
     SkydiveReasoning reasoning = SkydiveReasoning.low,
     String? model,
+    String? customSdUrl,
   }) async => const SkydiveProbeResult(
     ok: true,
     sessionId: 'sd_probe_1',

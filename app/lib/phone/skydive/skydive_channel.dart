@@ -507,13 +507,16 @@ class SkydiveChannel {
     required String accountId,
     String? model,
     SkydiveReasoning reasoning = SkydiveReasoning.low,
+    String? customSdUrl,
   }) async {
     try {
+      final trimmedSdUrl = customSdUrl?.trim();
       final args = <String, Object?>{
         'accessToken': accessToken,
         'accountId': accountId,
         'reasoning': reasoning.wire,
         if (model != null && model.trim().isNotEmpty) 'model': model.trim(),
+        if (trimmedSdUrl != null && trimmedSdUrl.isNotEmpty) 'customSdUrl': trimmedSdUrl,
       };
       final raw = await _methods.invokeMapMethod<Object?, Object?>('probe', args);
       if (raw == null) {
@@ -546,6 +549,7 @@ class SkydiveChannel {
     bool pointerEnabled = true,
     bool pointerGlides = true,
     bool overlayEnabled = true,
+    String? customSdUrl,
   }) async {
     try {
       final args = _sessionArgs(
@@ -567,6 +571,7 @@ class SkydiveChannel {
         pointerEnabled: pointerEnabled,
         pointerGlides: pointerGlides,
         overlayEnabled: overlayEnabled,
+        customSdUrl: customSdUrl,
       );
       final raw = await _methods.invokeMethod<Object?>('startSession', args);
       if (raw is bool) return SkydiveStartResult(ok: raw);
@@ -604,6 +609,7 @@ class SkydiveChannel {
     bool voicePlayback = true,
     bool drawingEnabled = false,
     bool overlayEnabled = false,
+    String? customSdUrl,
   }) async {
     try {
       final args = _sessionArgs(
@@ -623,6 +629,7 @@ class SkydiveChannel {
         voicePlayback: voicePlayback,
         drawingEnabled: drawingEnabled,
         overlayEnabled: overlayEnabled,
+        customSdUrl: customSdUrl,
       );
       if (requestId != null) args['requestId'] = requestId;
       final raw = await _methods.invokeMapMethod<Object?, Object?>('runOnceTask', args);
@@ -715,9 +722,11 @@ class SkydiveChannel {
     bool? pointerEnabled,
     bool? pointerGlides,
     required bool overlayEnabled,
+    String? customSdUrl,
   }) {
     final resolvedModel = (model != null && model.trim().isNotEmpty) ? model.trim() : speed.defaultModel;
     final trimmedPkg = initialPackage?.trim();
+    final trimmedSdUrl = customSdUrl?.trim();
     return {
       'accessToken': accessToken,
       'accountId': accountId,
@@ -729,6 +738,7 @@ class SkydiveChannel {
       'once': once,
       'maxDurationSec': ?maxDurationSec,
       if (trimmedPkg != null && trimmedPkg.isNotEmpty) 'initialPackage': trimmedPkg,
+      if (trimmedSdUrl != null && trimmedSdUrl.isNotEmpty) 'customSdUrl': trimmedSdUrl,
       'allowSettings': allowSettings,
       'uiContext': uiContext,
       'voiceEnabled': voiceEnabled,

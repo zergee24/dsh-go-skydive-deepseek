@@ -90,7 +90,11 @@ class _ProbeRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(skydiveStateProvider.select((s) => (probing: s.probing, result: s.probeResult)));
+    final s = ref.watch(
+      skydiveStateProvider.select(
+        (s) => (probing: s.probing, result: s.probeResult, customUrl: s.customSdUrl.trim()),
+      ),
+    );
     final l10n = context.l10n;
     final colors = DshColors.of(context);
     final text = Theme.of(context).textTheme;
@@ -99,6 +103,8 @@ class _ProbeRow extends ConsumerWidget {
       children: [
         ListPageRow(
           title: l10n.skydiveTest,
+          subtitle: s.customUrl.isNotEmpty ? s.customUrl : null,
+          subtitleMaxLines: 1,
           trailing: s.probing
               ? StatusChip(tone: StatusTone.busy, label: l10n.skydiveTesting)
               : FixButton(label: l10n.skydiveCheck, onPressed: ref.read(skydiveStateProvider.notifier).runProbe),

@@ -1103,6 +1103,32 @@ void main() {
       expect(container.read(skydiveStateProvider).pendingConfirm?.commandId, 'cfm_new');
     });
 
+    test('customSdUrl bypasses ChatGPT OAuth for runProbe and startSession', () async {
+      SharedPreferences.setMockInitialValues({});
+      final fakeChannel = _CustomBridgeFakeChannel();
+      final container = ProviderContainer(
+        overrides: [
+          skydiveChannelProvider.overrideWithValue(fakeChannel),
+          skydiveAuthServiceProvider.overrideWithValue(SkydiveAuthService(store: _MemoryCredStore())),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final ctrl = container.read(skydiveStateProvider.notifier);
+      await ctrl.ensureLoaded();
+      await ctrl.setCustomSdUrl('http://127.0.0.1:8787/realtime/sd');
+
+      final probe = await ctrl.runProbe();
+      expect(probe.ok, isTrue);
+      expect(fakeChannel.lastProbeCustomUrl, 'http://127.0.0.1:8787/realtime/sd');
+      expect(fakeChannel.lastProbeToken, '');
+
+      final started = await ctrl.startSession(prompt: '打开设置');
+      expect(started, isTrue);
+      expect(fakeChannel.lastStartCustomUrl, 'http://127.0.0.1:8787/realtime/sd');
+      expect(fakeChannel.lastStartToken, '');
+    });
+
     test('drawing & overlay preference setters lock while session is active (R15)', () async {
       final events = StreamController<SkydiveEvent>.broadcast();
       addTearDown(events.close);
@@ -1235,6 +1261,7 @@ class _CountingStartSkydiveChannel extends SkydiveChannel {
     bool pointerEnabled = true,
     bool pointerGlides = true,
     bool overlayEnabled = true,
+    String? customSdUrl,
   }) async {
     startCount++;
     lastVoiceEnabled = voiceEnabled;
@@ -1298,5 +1325,55 @@ class _StreamSkydiveChannel extends SkydiveChannel {
   Future<bool> clearAnnotations() async {
     clearAnnotationsCount++;
     return true;
+  }
+}
+
+class _CustomBridgeFakeChannel extends SkydiveChannel {
+  String? lastProbeCustomUrl;
+  String? lastProbeToken;
+  String? lastStartCustomUrl;
+  String? lastStartToken;
+
+  @override
+  Stream<SkydiveEvent> get events => const Stream<SkydiveEvent>.empty();
+
+  @override
+  Future<SkydiveProbeResult> probe({
+    required String accessToken,
+    required String accountId,
+    String? model,
+    SkydiveReasoning reasoning = SkydiveReasoning.low,
+    String? customSdUrl,
+  }) async {
+    lastProbeToken = accessToken;
+    lastProbeCustomUrl = customSdUrl;
+    return const SkydiveProbeResult(ok: true, sessionId: 'sd_local_probe');
+  }
+
+  @override
+  Future<SkydiveStartResult> startSession({
+    required String accessToken,
+    required String accountId,
+    required String prompt,
+    required SkydiveCaptureMode captureMode,
+    SkydiveSpeed speed = SkydiveSpeed.standard,
+    String? model,
+    SkydiveReasoning reasoning = SkydiveReasoning.low,
+    bool once = false,
+    int? maxDurationSec,
+    String? initialPackage,
+    bool allowSettings = false,
+    bool uiContext = true,
+    bool voiceEnabled = false,
+    bool voicePlayback = true,
+    bool drawingEnabled = true,
+    bool pointerEnabled = true,
+    bool pointerGlides = true,
+    bool overlayEnabled = true,
+    String? customSdUrl,
+  }) async {
+    lastStartToken = accessToken;
+    lastStartCustomUrl = customSdUrl;
+    return const SkydiveStartResult(ok: true, sessionId: 'sd_local_1');
   }
 }

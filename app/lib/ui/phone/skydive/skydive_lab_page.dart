@@ -128,6 +128,14 @@ class _SkydiveLabPageState extends ConsumerState<SkydiveLabPage> {
     }
   }
 
+  Future<void> _editBridge() async {
+    await showAppSheet<void>(
+      context,
+      isScrollControlled: true,
+      builder: (_) => const _CustomBridgeSheet(),
+    );
+  }
+
   // ── Session ──
 
   Future<void> _pickMode() async {
@@ -213,6 +221,7 @@ class _SkydiveLabPageState extends ConsumerState<SkydiveLabPage> {
       const _FeedbackCard(),
       _SettingsRows(
         onAccount: _manageAccount,
+        onEditBridge: () => unawaited(_editBridge()),
         onMore: () => unawaited(
           showAppSheet<void>(context, isScrollControlled: true, builder: (_) => _MoreSheet(firstApp: _firstApp)),
         ),

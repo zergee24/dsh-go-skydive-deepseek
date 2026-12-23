@@ -81,6 +81,9 @@ class SkydivePendingConfirm {
   final String prompt;
 }
 
+const String kDefaultCustomSdUrl = String.fromEnvironment('DSH_DEFAULT_SD_URL', defaultValue: '');
+const String kLocalBridgeSdUrl = 'http://127.0.0.1:8787/realtime/sd';
+
 class SkydiveState {
   static const _sentinel = Object();
 
@@ -91,6 +94,7 @@ class SkydiveState {
     this.authBusy = false,
     this.callbackListening = false,
     this.authNotice,
+    this.customSdUrl = kDefaultCustomSdUrl,
     this.useAsExperimentalChannel = false,
     this.captureMode = SkydiveCaptureMode.backgroundVirtual,
     this.speed = SkydiveSpeed.standard,
@@ -131,6 +135,10 @@ class SkydiveState {
   final bool authBusy;
   final bool callbackListening;
   final String? authNotice;
+  final String customSdUrl;
+
+  bool get hasCustomSdUrl => customSdUrl.trim().isNotEmpty;
+  bool get readyForSession => credentials != null || hasCustomSdUrl;
 
   final bool useAsExperimentalChannel;
   final SkydiveCaptureMode captureMode;
@@ -176,6 +184,7 @@ class SkydiveState {
     bool? authBusy,
     bool? callbackListening,
     Object? authNotice = _sentinel,
+    String? customSdUrl,
     bool? useAsExperimentalChannel,
     SkydiveCaptureMode? captureMode,
     SkydiveSpeed? speed,
@@ -215,6 +224,7 @@ class SkydiveState {
     authBusy: authBusy ?? this.authBusy,
     callbackListening: callbackListening ?? this.callbackListening,
     authNotice: identical(authNotice, _sentinel) ? this.authNotice : authNotice as String?,
+    customSdUrl: customSdUrl ?? this.customSdUrl,
     useAsExperimentalChannel: useAsExperimentalChannel ?? this.useAsExperimentalChannel,
     captureMode: captureMode ?? this.captureMode,
     speed: speed ?? this.speed,
@@ -256,6 +266,7 @@ class SkydiveController extends Notifier<SkydiveState> {
   static const maxActionEntries = 80;
   static const maxMessageEntries = 40;
 
+  static const _prefCustomSdUrl = 'skydive_custom_sd_url';
   static const _prefUseExperimental = 'skydive_use_experimental_channel_v1';
   static const _prefCaptureMode = 'skydive_capture_mode_v1';
   static const _prefSpeed = 'skydive_speed_v1';
@@ -299,6 +310,7 @@ class SkydiveController extends Notifier<SkydiveState> {
   }
 
   Future<void> _loadInitial() async {
+    var customSdUrl = kDefaultCustomSdUrl;
     var useExperimental = false;
     var captureMode = SkydiveCaptureMode.backgroundVirtual;
     var speed = SkydiveSpeed.standard;
@@ -314,6 +326,9 @@ class SkydiveController extends Notifier<SkydiveState> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      customSdUrl = prefs.containsKey(_prefCustomSdUrl)
+          ? (prefs.getString(_prefCustomSdUrl) ?? '')
+          : kDefaultCustomSdUrl;
       useExperimental = prefs.getBool(_prefUseExperimental) ?? false;
       captureMode = SkydiveCaptureMode.parse(prefs.getString(_prefCaptureMode));
       speed = SkydiveSpeed.parse(prefs.getString(_prefSpeed));
@@ -341,6 +356,7 @@ class SkydiveController extends Notifier<SkydiveState> {
     state = state.copyWith(
       loaded: true,
       credentials: creds,
+      customSdUrl: customSdUrl,
       useAsExperimentalChannel: useExperimental,
       captureMode: captureMode,
       speed: speed,
@@ -650,6 +666,12 @@ class SkydiveController extends Notifier<SkydiveState> {
 
   // ── Persisted Settings ─────────────────────────────────────────────────────
 
+  Future<void> setCustomSdUrl(String url) async {
+    final trimmed = url.trim();
+    state = state.copyWith(customSdUrl: trimmed, lastError: null);
+    await _savePref((prefs) => prefs.setString(_prefCustomSdUrl, trimmed));
+  }
+
   Future<void> setUseAsExperimentalChannel(bool enabled) async {
     state = state.copyWith(useAsExperimentalChannel: enabled);
     await _savePref((prefs) => prefs.setBool(_prefUseExperimental, enabled));
@@ -857,21 +879,26 @@ class SkydiveController extends Notifier<SkydiveState> {
     }
     state = state.copyWith(probing: true, probeResult: null, lastError: null);
     try {
-      final creds = await _auth.ensureFreshCredentials();
-      if (!ref.mounted) {
-        return const SkydiveProbeResult(ok: false, errorCode: 'disposed', errorMessage: '页面已关闭');
+      final customSdUrl = state.hasCustomSdUrl ? state.customSdUrl.trim() : null;
+      SkydiveCredentials? creds;
+      if (customSdUrl == null) {
+        creds = await _auth.ensureFreshCredentials();
+        if (!ref.mounted) {
+          return const SkydiveProbeResult(ok: false, errorCode: 'disposed', errorMessage: '页面已关闭');
+        }
+        if (creds == null) {
+          const res = SkydiveProbeResult(ok: false, errorCode: 'not_logged_in', errorMessage: '请先登录 ChatGPT 账号');
+          state = state.copyWith(probing: false, probeResult: res);
+          return res;
+        }
+        state = state.copyWith(credentials: creds);
       }
-      if (creds == null) {
-        const res = SkydiveProbeResult(ok: false, errorCode: 'not_logged_in', errorMessage: '请先登录 ChatGPT 账号');
-        state = state.copyWith(probing: false, probeResult: res);
-        return res;
-      }
-      state = state.copyWith(credentials: creds);
       final result = await _channel.probe(
-        accessToken: creds.accessToken,
-        accountId: creds.accountId,
+        accessToken: creds?.accessToken ?? '',
+        accountId: creds?.accountId ?? '',
         model: state.speed.defaultModel,
         reasoning: state.reasoning,
+        customSdUrl: customSdUrl,
       );
       if (!ref.mounted) return result;
       state = state.copyWith(probing: false, probeResult: result);
@@ -900,11 +927,15 @@ class SkydiveController extends Notifier<SkydiveState> {
     }
     _startingSession = true;
     try {
-      final creds = await _auth.ensureFreshCredentials();
-      if (!ref.mounted) return false;
-      if (creds == null) {
-        state = state.copyWith(lastError: '请先登录 ChatGPT 账号');
-        return false;
+      final customSdUrl = state.hasCustomSdUrl ? state.customSdUrl.trim() : null;
+      SkydiveCredentials? creds;
+      if (customSdUrl == null) {
+        creds = await _auth.ensureFreshCredentials();
+        if (!ref.mounted) return false;
+        if (creds == null) {
+          state = state.copyWith(lastError: '请先登录 ChatGPT 账号');
+          return false;
+        }
       }
       _subscribeEvents();
       final effectiveMaxDurationSec = maxDurationSec ?? (once ? 180 : 0);
@@ -919,7 +950,7 @@ class SkydiveController extends Notifier<SkydiveState> {
             ]
           : const <SkydiveMessage>[];
       state = state.copyWith(
-        credentials: creds,
+        credentials: creds ?? state.credentials,
         lastError: null,
         lastStopReason: null,
         safetyAlert: null,
@@ -937,8 +968,8 @@ class SkydiveController extends Notifier<SkydiveState> {
         speakerMuted: !state.voicePlayback,
       );
       final res = await _channel.startSession(
-        accessToken: creds.accessToken,
-        accountId: creds.accountId,
+        accessToken: creds?.accessToken ?? '',
+        accountId: creds?.accountId ?? '',
         prompt: trimmedPrompt,
         captureMode: state.captureMode,
         speed: state.speed,
@@ -954,6 +985,7 @@ class SkydiveController extends Notifier<SkydiveState> {
         pointerEnabled: state.pointerEnabled,
         pointerGlides: state.pointerGlides,
         overlayEnabled: state.overlayEnabled,
+        customSdUrl: customSdUrl,
       );
       if (!ref.mounted) return res.ok;
       if (!res.ok) {

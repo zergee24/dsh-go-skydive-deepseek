@@ -120,13 +120,16 @@ Future<Map<String, Object>?> runSkydiveExperimentalOperatorTask(
   final skydive = await ref.read(skydiveStateProvider.notifier).ensureLoaded();
   if (!ref.mounted || !skydive.useAsExperimentalChannel || cancellation.isCancelled) return null;
 
+  final customSdUrl = skydive.hasCustomSdUrl ? skydive.customSdUrl.trim() : null;
   SkydiveCredentials? creds;
-  try {
-    creds = await ref.read(skydiveAuthServiceProvider).ensureFreshCredentials();
-  } on Object {
-    return null;
+  if (customSdUrl == null) {
+    try {
+      creds = await ref.read(skydiveAuthServiceProvider).ensureFreshCredentials();
+    } on Object {
+      return null;
+    }
+    if (!ref.mounted || creds == null || cancellation.isCancelled) return null;
   }
-  if (!ref.mounted || creds == null || cancellation.isCancelled) return null;
 
   final channel = ref.read(skydiveChannelProvider);
   // The native borrow is authoritative. A stale preference must never move a background task to the main display.
@@ -145,8 +148,8 @@ Future<Map<String, Object>?> runSkydiveExperimentalOperatorTask(
     final maxDurationSec = (budget.inMilliseconds / 1000).ceil().clamp(1, 600);
     final result = await channel.runOnceTask(
       requestId: requestId,
-      accessToken: creds.accessToken,
-      accountId: creds.accountId,
+      accessToken: creds?.accessToken ?? '',
+      accountId: creds?.accountId ?? '',
       prompt: prompt,
       captureMode: captureMode,
       speed: skydive.speed,
@@ -154,6 +157,7 @@ Future<Map<String, Object>?> runSkydiveExperimentalOperatorTask(
       maxDurationSec: maxDurationSec,
       allowSettings: skydive.allowSettings,
       uiContext: skydive.uiContext,
+      customSdUrl: customSdUrl,
     );
     if (result.errorCode == 'missing_plugin') return null;
     if (!result.completed &&

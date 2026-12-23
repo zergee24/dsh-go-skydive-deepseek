@@ -117,9 +117,10 @@ class _PaceCard extends ConsumerWidget {
 
 /// The rest of it: one row each, with whose account it runs on.
 class _SettingsRows extends ConsumerWidget {
-  const _SettingsRows({required this.onAccount, required this.onMore});
+  const _SettingsRows({required this.onAccount, required this.onEditBridge, required this.onMore});
 
   final VoidCallback onAccount;
+  final VoidCallback onEditBridge;
   final VoidCallback onMore;
 
   @override
@@ -133,6 +134,8 @@ class _SettingsRows extends ConsumerWidget {
           playback: s.voicePlayback,
           account: s.credentials,
           authBusy: s.authBusy,
+          customSdUrl: s.customSdUrl.trim(),
+          hasCustomUrl: s.hasCustomSdUrl,
           // Only while a sign-in is under way: what it is waiting for, or what went wrong.
           login: s.pendingSession == null ? null : s.authNotice,
         ),
@@ -171,6 +174,13 @@ class _SettingsRows extends ConsumerWidget {
             metaColor: account.isExpired() ? colors.warning : null,
             onTap: s.authBusy ? null : onAccount,
           ),
+        ListPageRow(
+          key: const ValueKey('skydive-custom-bridge-row'),
+          title: '自定义协议桥 (方案 B)',
+          subtitle: s.hasCustomUrl ? s.customSdUrl : '官方 ChatGPT（点击可改接 DeepSeek 桥）',
+          subtitleMaxLines: 2,
+          onTap: s.active ? null : onEditBridge,
+        ),
         ListPageRow(key: const ValueKey('skydive-more-row'), title: l10n.skydiveOptions, onTap: onMore),
       ],
     );

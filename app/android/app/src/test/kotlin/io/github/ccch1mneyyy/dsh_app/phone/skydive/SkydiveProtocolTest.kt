@@ -650,4 +650,73 @@ class SkydiveProtocolTest {
         assertEquals(SkydiveSize(0.6, 0.2), preview.size)
         assertEquals(SkydivePoint(0.5, 0.4), preview.anchorPoint)
     }
+
+    @Test fun customSdUrlValidationAndAuthBypass() {
+        assertNull(SkydiveHandshakeClient.validateCustomSdUrl(null))
+        assertNull(SkydiveHandshakeClient.validateCustomSdUrl("   "))
+        assertEquals(
+            "http://127.0.0.1:8787/realtime/sd",
+            SkydiveHandshakeClient.validateCustomSdUrl(" http://127.0.0.1:8787/realtime/sd "),
+        )
+        assertEquals(
+            "http://192.168.1.50:8787/realtime/sd",
+            SkydiveHandshakeClient.validateCustomSdUrl("http://192.168.1.50:8787/realtime/sd"),
+        )
+        assertEquals(
+            "http://10.0.0.5:8787/realtime/sd",
+            SkydiveHandshakeClient.validateCustomSdUrl("http://10.0.0.5:8787/realtime/sd"),
+        )
+        assertEquals(
+            "https://bridge.example.com/realtime/sd",
+            SkydiveHandshakeClient.validateCustomSdUrl("https://bridge.example.com/realtime/sd"),
+        )
+        assertTrue(SkydiveHandshakeClient.isOfficialSdUrl(DEFAULT_SD_URL))
+        assertFalse(SkydiveHandshakeClient.isOfficialSdUrl("http://127.0.0.1:8787/realtime/sd"))
+        assertFalse(SkydiveHandshakeClient.isOfficialSdUrl("https://bridge.example.com/realtime/sd"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            SkydiveHandshakeClient.validateCustomSdUrl("http://example.com/realtime/sd")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SkydiveHandshakeClient.validateCustomSdUrl("ftp://127.0.0.1:8787/realtime/sd")
+        }
+
+        // Custom bridge does not require ChatGPT credentials.
+        assertNull(
+            SkydiveController.validateStartParams(
+                SkydiveController.StartParams(
+                    accessToken = "",
+                    accountId = "",
+                    prompt = "打开设置",
+                    customSdUrl = "http://127.0.0.1:8787/realtime/sd",
+                ),
+                micPermissionGranted = false,
+            ),
+        )
+        // Official mode still requires credentials.
+        assertEquals(
+            "missing_credentials",
+            SkydiveController.validateStartParams(
+                SkydiveController.StartParams(
+                    accessToken = "",
+                    accountId = "",
+                    prompt = "打开设置",
+                ),
+                micPermissionGranted = false,
+            )?.first,
+        )
+        // Invalid customSdUrl is rejected before handshake.
+        assertEquals(
+            "invalid_custom_sd_url",
+            SkydiveController.validateStartParams(
+                SkydiveController.StartParams(
+                    accessToken = "",
+                    accountId = "",
+                    prompt = "打开设置",
+                    customSdUrl = "http://example.com/realtime/sd",
+                ),
+                micPermissionGranted = false,
+            )?.first,
+        )
+    }
 }
