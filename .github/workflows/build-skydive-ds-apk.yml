@@ -1,4 +1,4 @@
-name: Build DSH Go · DS (Route-B arm64 APK)
+name: Build DSH Go · DS AIO (Route-B arm64 APK)
 
 on:
   push:
@@ -16,11 +16,13 @@ env:
   TZ: Asia/Shanghai
   FLUTTER_VERSION: 3.47.7
   ANDROID_NDK_VERSION: 28.2.13676358
+  SKYDIVE_PLUGIN_SHA: 802ae4b5fb43533f6ddd97cd824f01d82afb60dd
+  FFMPEG_TAG: n7.1.1
   GRADLE_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
 jobs:
   build-apk:
-    name: Test, build runtime, and sign arm64 APK
+    name: Test, bundle ffmpeg+plugin, build runtime, and sign AIO APK
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -32,7 +34,10 @@ jobs:
       - name: Ensure Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xz-utils gpgv curl python3 unzip fonts-noto-cjk fonts-noto-cjk-extra
+          sudo apt-get install -y --no-install-recommends \
+            xz-utils gpgv curl python3 unzip \
+            fonts-noto-cjk fonts-noto-cjk-extra \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make pkg-config qemu-user-static ffmpeg
           mkdir -p "$RUNNER_TEMP/noto-cjk"
           REG="$(find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' -print -quit)"
           BOLD="$(find /usr/share/fonts -name 'NotoSansCJK-Bold.ttc' -print -quit)"
@@ -51,6 +56,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
 
       - name: Set up Flutter 3.47.7
         uses: subosito/flutter-action@v2
@@ -75,6 +85,112 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$SDK/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           ls -la "$SDK/ndk/${ANDROID_NDK_VERSION}/source.properties"
+
+      - name: Restore static arm64 ffmpeg cache
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/skydive-ffmpeg
+          key: skydive-ffmpeg-arm64-${{ env.FFMPEG_TAG }}-v1
+
+      - name: Build minimal static arm64 ffmpeg (H.264 -> MJPEG)
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/skydive-ffmpeg"
+          FFMPEG_BIN="$OUT_DIR/ffmpeg"
+          mkdir -p "$OUT_DIR"
+          if [ ! -x "$FFMPEG_BIN" ]; then
+            WORK="$RUNNER_TEMP/ffmpeg-build"
+            rm -rf "$WORK" && mkdir -p "$WORK"
+            curl -fsSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_TAG}.tar.gz" -o "$WORK/ffmpeg.tar.gz"
+            tar -xzf "$WORK/ffmpeg.tar.gz" -C "$WORK" --strip-components=1
+            cd "$WORK"
+            ./configure \
+              --enable-cross-compile \
+              --arch=aarch64 \
+              --target-os=linux \
+              --cross-prefix=aarch64-linux-gnu- \
+              --cc=aarch64-linux-gnu-gcc \
+              --extra-cflags="-O2" \
+              --extra-ldflags="-static -Wl,-z,max-page-size=16384" \
+              --pkg-config-flags="--static" \
+              --disable-everything \
+              --disable-doc \
+              --disable-ffplay \
+              --disable-ffprobe \
+              --disable-network \
+              --disable-autodetect \
+              --disable-x86asm \
+              --disable-asm \
+              --enable-decoder=h264 \
+              --enable-parser=h264 \
+              --enable-demuxer=h264 \
+              --enable-encoder=mjpeg \
+              --enable-muxer=image2pipe \
+              --enable-protocol=pipe \
+              --enable-filter=scale \
+              --enable-swscale
+            make -j"$(nproc)" ffmpeg
+            aarch64-linux-gnu-strip ffmpeg
+            cp ffmpeg "$FFMPEG_BIN"
+            chmod 755 "$FFMPEG_BIN"
+            rm -rf "$WORK"
+          fi
+          ls -lh "$FFMPEG_BIN"
+          file "$FFMPEG_BIN"
+          readelf -l "$FFMPEG_BIN" | grep -E "LOAD|Entry" | head -n 10
+          # Smoke test via qemu-aarch64-static: decode real 360x640 H.264 Annex-B -> JPEG
+          ffmpeg -hide_banner -loglevel error -f lavfi -i "color=c=#1d4ed8:s=360x640:r=10:d=0.2" \
+            -frames:v 1 -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline \
+            -pix_fmt yuv420p -g 1 -x264-params "repeat-headers=1:annexb=1" -f h264 "$RUNNER_TEMP/test.h264"
+          qemu-aarch64-static "$FFMPEG_BIN" -hide_banner -loglevel error -f h264 -i pipe:0 \
+            -frames:v 1 -f image2pipe -vcodec mjpeg -q:v 5 pipe:1 < "$RUNNER_TEMP/test.h264" > "$RUNNER_TEMP/test.jpg"
+          python3 - "$RUNNER_TEMP/test.jpg" <<'PY'
+          import sys
+          data = open(sys.argv[1], "rb").read()
+          assert len(data) > 100 and data[:2] == b"\xff\xd8" and data[-2:] == b"\xff\xd9", f"bad jpeg len={len(data)}"
+          # Parse SOF0/SOF2
+          i = 2
+          w = h = 0
+          while i + 4 <= len(data):
+              if data[i] != 0xff: i += 1; continue
+              while i < len(data) and data[i] == 0xff: i += 1
+              m = data[i]; i += 1
+              if m in (0xd8, 0xd9, 0x01) or 0xd0 <= m <= 0xd7: continue
+              seg = int.from_bytes(data[i:i+2], "big")
+              if m in (0xc0, 0xc1, 0xc2, 0xc3) and seg >= 7:
+                  h = int.from_bytes(data[i+3:i+5], "big")
+                  w = int.from_bytes(data[i+5:i+7], "big")
+                  break
+              i += seg
+          assert (w, h) == (360, 640), f"expected 360x640 got {w}x{h}"
+          print(f"qemu-aarch64-static ffmpeg smoke test OK: {w}x{h} JPEG ({len(data)} bytes)")
+          PY
+          echo "FFMPEG_BIN=$FFMPEG_BIN" >> "$GITHUB_ENV"
+
+      - name: Save static arm64 ffmpeg cache
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/skydive-ffmpeg
+          key: skydive-ffmpeg-arm64-${{ env.FFMPEG_TAG }}-v1
+
+      - name: Stage bundled dsh-plugin-skydive-deepseek
+        run: |
+          set -euo pipefail
+          PLUGIN_DIR="$RUNNER_TEMP/dsh-plugin-skydive-deepseek"
+          rm -rf "$PLUGIN_DIR"
+          git clone https://github.com/zergee24/dsh-plugin-skydive-deepseek.git "$PLUGIN_DIR"
+          git -C "$PLUGIN_DIR" checkout --detach "$SKYDIVE_PLUGIN_SHA"
+          (cd "$PLUGIN_DIR" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+          rm -rf "$PLUGIN_DIR/.git" "$PLUGIN_DIR/test" "$PLUGIN_DIR/scripts" "$PLUGIN_DIR/docs"
+          BAD_NATIVE="$(find "$PLUGIN_DIR/node_modules" -name '*.node' || true)"
+          if [ -n "$BAD_NATIVE" ]; then
+            echo "Unexpected native .node addons in plugin: $BAD_NATIVE" >&2
+            exit 1
+          fi
+          echo "SKYDIVE_PLUGIN_DIR=$PLUGIN_DIR" >> "$GITHUB_ENV"
+          du -sh "$PLUGIN_DIR"
 
       - name: Restore Flutter dependencies
         working-directory: app
@@ -118,11 +234,29 @@ jobs:
           key: runtime-downloads-v1-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
           restore-keys: runtime-downloads-v1-
 
-      - name: Build arm64 runtime bundle
+      - name: Build arm64 runtime bundle (with bundled ffmpeg + plugin)
         id: runtime-build
         run: |
-          bash runtime/build-runtime.sh arm64-v8a
+          set -euo pipefail
+          SKYDIVE_PLUGIN_DIR="$SKYDIVE_PLUGIN_DIR" FFMPEG_BIN="$FFMPEG_BIN" bash runtime/build-runtime.sh arm64-v8a
           python3 -I tooling/check_runtime_bundle.py arm64
+          ROOTFS="runtime/out/arm64-v8a/assets/runtime/rootfs-arm64-v8a.tar.xz"
+          python3 - "$ROOTFS" <<'PY'
+          import sys, tarfile
+          with tarfile.open(sys.argv[1], "r:xz") as tf:
+              names = set(tf.getnames())
+              for req in (
+                  "usr/local/bin/ffmpeg",
+                  "opt/dsh-go/dsh-plugin-skydive-deepseek/src/index.mjs",
+                  "opt/dsh-go/dsh-plugin-skydive-deepseek/node_modules/werift/package.json",
+                  "etc/dsh-app/dsh-web.patch.yml",
+              ):
+                  assert req in names, f"Missing in rootfs: {req}"
+              patch_text = tf.extractfile("etc/dsh-app/dsh-web.patch.yml").read().decode("utf-8")
+              assert "/opt/dsh-go/dsh-plugin-skydive-deepseek/src/index.mjs" in patch_text
+              assert "autoStart: true" in patch_text
+              print("rootfs verification OK: ffmpeg, plugin, werift, and autoStart patch verified!")
+          PY
 
       - name: Save runtime download cache
         if: always() && (steps.runtime-build.outcome == 'success' || steps.runtime-build.outcome == 'failure')
@@ -152,20 +286,20 @@ jobs:
           EOF
           umask 022
 
-      - name: Build side-by-side arm64 release APK
+      - name: Build side-by-side arm64 AIO release APK
         run: |
           tooling/build-apk.sh \
             --side \
             --no-companion \
             --no-star \
-            --build-name 2.3.2-skydive-ds \
+            --build-name 2.3.2-skydive-ds-aio \
             -- --dart-define=DSH_DEFAULT_SD_URL=http://127.0.0.1:8787/realtime/sd
 
       - name: Stage APK and SHA256SUMS
         run: |
           set -euo pipefail
           mkdir -p dist
-          APK_NAME="dsh-go-2.3.2-skydive-ds-side-arm64.apk"
+          APK_NAME="dsh-go-2.3.2-skydive-ds-aio-arm64.apk"
           cp app/build/app/outputs/flutter-apk/app-arm64-release.apk "dist/$APK_NAME"
           (cd dist && sha256sum "$APK_NAME" > SHA256SUMS)
           ls -lh dist/
@@ -178,7 +312,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-go-skydive-ds-apk
+          name: dsh-go-skydive-ds-aio-apk
           path: dist/
           retention-days: 30
           if-no-files-found: error
@@ -188,16 +322,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="v2.3.2-skydive-ds"
+          TAG="v2.3.2-skydive-ds-aio"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              dist/dsh-go-2.3.2-skydive-ds-side-arm64.apk \
+              dist/dsh-go-2.3.2-skydive-ds-aio-arm64.apk \
               dist/SHA256SUMS \
               --clobber
           else
             gh release create "$TAG" \
-              dist/dsh-go-2.3.2-skydive-ds-side-arm64.apk \
+              dist/dsh-go-2.3.2-skydive-ds-aio-arm64.apk \
               dist/SHA256SUMS \
-              --title "DSH Go · DS 2.3.2 (Route-B arm64 APK)" \
-              --notes "Side-by-side build (package: io.github.ccch1mneyyy.dsh_app.test, label: DSH Go · DS). Preconfigured default Skydive bridge: http://127.0.0.1:8787/realtime/sd (editable in Skydive Lab UI; empty reverts to official ChatGPT). Never forwards ChatGPT OAuth tokens to custom bridge endpoints."
+              --title "DSH Go · DS 2.3.2 All-in-One (Route-B arm64 APK)" \
+              --notes "Out-of-the-box standalone Android build (package: io.github.ccch1mneyyy.dsh_app.test, label: DSH Go · DS). Pre-bundles minimal static arm64 ffmpeg (/usr/local/bin/ffmpeg) and dsh-plugin-skydive-deepseek@${SKYDIVE_PLUGIN_SHA} auto-started on http://127.0.0.1:8787/realtime/sd, automatically reusing your DSH Go DeepSeek login or DEEPSEEK_API_KEY. Zero Mac, zero apt install, zero ChatGPT login required."
           fi

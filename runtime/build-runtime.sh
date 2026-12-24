@@ -37,6 +37,8 @@ WORK="$HERE/.work"
 OUT="${RUNTIME_OUT:-$HERE/out}"   # the app build reads runtime/out; RUNTIME_OUT stages a build elsewhere
 RUNTIME_LAYERS="${RUNTIME_LAYERS:-0}"  # opt in until Android/host validation completes
 BASE_LAYER_CACHE="${BASE_LAYER_CACHE:-$CACHE/base-layers}"
+SKYDIVE_PLUGIN_DIR="${SKYDIVE_PLUGIN_DIR:-}"
+FFMPEG_BIN="${FFMPEG_BIN:-}"
 LOCKS="$HERE/locks"
 PY=(python3 -I "$HERE/lib/rtbuild.py")
 
@@ -479,6 +481,10 @@ PYEOF
       sha256 "$base"; sha256 "$node"; sha256 "$python"; sha256sum "${extra_debs[@]}" | cut -d' ' -f1
       sha256 "$proot_deb"; sha256 "$talloc_deb"; sha256 "$shmem_deb"
       sha256 "$lockfile"; sha256 "$pnpm_lockfile"; sha256 "$HERE/lib/bridge_dependencies.py"
+      if [[ -n "$FFMPEG_BIN" ]]; then sha256 "$FFMPEG_BIN"; fi
+      if [[ -n "$SKYDIVE_PLUGIN_DIR" ]]; then
+        (cd "$SKYDIVE_PLUGIN_DIR" && find package.json package-lock.json src -type f 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum)
+      fi
       # Preserve the reviewed pre-OHOS Android identity; changed Android inputs still invalidate it.
       python3 -I "$HERE/lib/android_recipe.py" --dsh-version "$DSH_VERSION"
     } | sha256sum | cut -c1-12 )"
@@ -496,11 +502,14 @@ PYEOF
     archive_args=(--base-out "${archives[0]}" --engine-out "${archives[1]}" --base-cache "$BASE_LAYER_CACHE")
   fi
   local -a prune=(); [[ "$PRUNE_DEV_METADATA" == 1 ]] && prune=(--prune-dev-metadata)
+  local -a extra_assemble_args=()
+  [[ -n "$SKYDIVE_PLUGIN_DIR" ]] && extra_assemble_args+=(--skydive-plugin "$SKYDIVE_PLUGIN_DIR")
+  [[ -n "$FFMPEG_BIN" ]] && extra_assemble_args+=(--ffmpeg-bin "$FFMPEG_BIN")
   log "assembling rootfs ($COMPRESS)"
   "${PY[@]}" assemble --abi "$abi" --base "$base" --node "$node" --dsh-prefix "$prefix" --pnpm-prefix "$pnpm_prefix" \
     "${archive_args[@]}" --report "$out/build-report.json" --runtime-info "$runtime_info" \
     --compress "$COMPRESS" --xz-preset "$XZ_PRESET" --threads "$XZ_THREADS" --epoch "$SOURCE_DATE_EPOCH" "${prune[@]}" \
-    "${extra_debs[@]/#/--deb=}" --python "$python" --bridge "$bridge"
+    "${extra_debs[@]/#/--deb=}" --python "$python" --bridge "$bridge" "${extra_assemble_args[@]}"
 
   local versions
   versions="$(printf '{"runtimeVersion":"%s","dshVersion":"%s","nodeVersion":"%s","pnpmVersion":"%s","ubuntuVersion":"%s","prootVersion":"%s","tallocVersion":"%s","androidShmemVersion":"%s","dshPatches":%s,"dshGoBridge":"%s","build":{"inputsSha256_12":"%s","ubuntuBaseSha256":"%s","nodeSha256":"%s","dshLockSha256":"%s","pnpmIntegrity":"%s","sourceDateEpoch":%s}}' \

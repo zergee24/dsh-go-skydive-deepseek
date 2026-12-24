@@ -299,8 +299,8 @@ class _CustomBridgeSheetState extends ConsumerState<_CustomBridgeSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '填写后跳过 ChatGPT 登录，直连 DeepSeek Skydive 协议桥。公网地址必须使用 https://，本机或局域网允许 http://。\n'
-                    'Mac 局域网启动示例：node src/cli.mjs serve --host 0.0.0.0 --port 8787',
+                    '此开箱即用版已内置 dsh-plugin-skydive-deepseek 与静态 arm64 ffmpeg，启动后自动监听 http://127.0.0.1:8787/realtime/sd 并复用你在 DSH Go 内的 DeepSeek 登录态或 API Key（无需电脑、无需登录 ChatGPT）。\n'
+                    '如需改连局域网桥可填写对应 http://192.168.x.x:8787/realtime/sd；公网强制 https://；清空可切回官方。',
                     style: text.bodySmall?.copyWith(color: colors.textTertiary),
                   ),
                   const SizedBox(height: 12),

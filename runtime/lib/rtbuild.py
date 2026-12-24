@@ -29,6 +29,8 @@ NPMJS = "https://registry.npmjs.org/"
 DSH_WEB_PATCH = "/etc/dsh-app/dsh-web.patch.yml"
 # Where runtime/bridge/dsh-go-bridge lands in the rootfs (loaded by absolute path from the overlay).
 DSH_GO_BRIDGE = "/opt/dsh-go/dsh-go-bridge"
+# Optional pre-bundled Route-B Skydive DeepSeek plugin (loaded by absolute path from the overlay).
+SKYDIVE_PLUGIN = "/opt/dsh-go/dsh-plugin-skydive-deepseek"
 # runtime/boot/boot-cache.mjs: path cache for `dsh web` while it boots, preloaded by the dsh shim.
 BOOT_CACHE = "/opt/dsh-go/boot-cache.mjs"
 BOOT_CACHE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boot", "boot-cache.mjs")
@@ -41,7 +43,7 @@ PNPM_BINS = {"pnpm": "pnpm.mjs", "pnpx": "pnpx.mjs", "pn": "pnpm.mjs", "pnx": "p
 ENGINE_PATHS = [
     "opt/dsh", "opt/node", "opt/dsh-go", "etc/dsh-app",
     "etc/profile.d/dsh-app.sh", "usr/local/lib/node_modules/pnpm",
-] + ["usr/local/bin/" + name for name in ("dsh", "node", "npm", "npx", "corepack", *PNPM_BINS)]
+] + ["usr/local/bin/" + name for name in ("dsh", "node", "npm", "npx", "corepack", "ffmpeg", *PNPM_BINS)]
 
 
 def upgrade_descriptor(abi, ubuntu_version, base_sha, deb_shas, python_sha):
@@ -1019,7 +1021,7 @@ def bridge_shared_rows():
                         "name: %s/lib/companion/full-context.js" % DSH_GO_BRIDGE)
 
 
-def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridge=False):
+def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridge=False, with_skydive_plugin=False):
     """Files dsh-app adds to the rootfs. Kept here so the recipe lives in one place."""
     E = {}
 
@@ -1092,7 +1094,7 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
         # what `npm i -g pnpm` creates under npm's global prefix (/usr/local)
         for name, target in PNPM_BINS.items():
             s("usr/local/bin/" + name, "../lib/node_modules/pnpm/bin/" + target)
-    if with_pnpm or with_bridge:
+    if with_pnpm or with_bridge or with_skydive_plugin:
         patch = ("# dsh-app: overlay for `dsh web`, passed with --patch by the app's launch command and\n"
                  "# replaced on every runtime upgrade (edits here do not survive one).\n")
         if with_pnpm:
@@ -1108,16 +1110,28 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
                       "    fallbackRegistries:\n"
                       "      - %s\n"
                       "      - %s\n" % (NPMMIRROR, NPMJS))
+        if with_bridge or with_skydive_plugin:
+            patch += "#\n"
+            patch += "- insert:\n"
         if with_bridge:
-            patch += ("#\n"
-                      "# dsh-go-bridge: plugin inventory for the app (GET /dsh-go/v1/inventory), loaded by path.\n"
-                      "# Do not also install dsh-go-bridge into a profile: two sources of one browser package\n"
-                      "# fail the client composition.\n"
-                      "- insert:\n"
+            patch += ("    # dsh-go-bridge: plugin inventory for the app (GET /dsh-go/v1/inventory), loaded by path.\n"
+                      "    # Do not also install dsh-go-bridge into a profile: two sources of one browser package\n"
+                      "    # fail the client composition.\n"
                       "    - id: dsh-go-bridge\n"
                       "      name: %s/lib/index.js\n"
                       "      config:\n"
                       "        appExecHosts: true\n" % DSH_GO_BRIDGE)
+        if with_skydive_plugin:
+            patch += ("    # dsh-plugin-skydive-deepseek: pre-bundled Route-B Skydive bridge, auto-started on 127.0.0.1:8787.\n"
+                      "    - id: dsh-plugin-skydive-deepseek\n"
+                      "      name: %s/src/index.mjs\n"
+                      "      config:\n"
+                      "        host: 127.0.0.1\n"
+                      "        port: 8787\n"
+                      "        autoStart: true\n"
+                      "        channel: auto\n"
+                      "        model: deepseek-flash\n" % SKYDIVE_PLUGIN)
+        if with_bridge:
             patch += bridge_shared_rows()
         f(DSH_WEB_PATCH.lstrip("/"), patch)
     d("root/.dsh", 0o700)
@@ -1632,10 +1646,14 @@ def cmd_assemble(args):
                  "pnpm", pnpm_drop_reason)
     if args.bridge:
         add_tree(args.bridge, DSH_GO_BRIDGE.lstrip("/"), "bridge", lambda rel, abi, prune: None)
+    if args.skydive_plugin:
+        add_tree(args.skydive_plugin, SKYDIVE_PLUGIN.lstrip("/"), "skydive-plugin", lambda rel, abi, prune: None)
+    if args.ffmpeg_bin:
+        entries["usr/local/bin/ffmpeg"] = Entry("file", 0o755, path=args.ffmpeg_bin, origin="skydive-ffmpeg")
 
     # 4. dsh-app overlay (wins over everything above)
     for p, e in overlay_entries(runtime_info, with_python=bool(args.python), with_pnpm=bool(args.pnpm_prefix),
-                                with_bridge=bool(args.bridge)).items():
+                                with_bridge=bool(args.bridge), with_skydive_plugin=bool(args.skydive_plugin)).items():
         entries[p] = e
 
     # 5. ELF audit + arch/libc pruning; Termux-style fixes for node-pty helpers
@@ -1993,6 +2011,8 @@ def main():
     p.add_argument("--deb", action="append", help="extra .deb to unpack and register (no maintainer scripts)")
     p.add_argument("--python", help="python-build-standalone install_only tarball -> /opt/python")
     p.add_argument("--bridge", help="dsh-go-bridge package dir -> " + DSH_GO_BRIDGE + " (+ overlay row)")
+    p.add_argument("--skydive-plugin", help="dsh-plugin-skydive-deepseek dir -> " + SKYDIVE_PLUGIN + " (+ autoStart overlay row)")
+    p.add_argument("--ffmpeg-bin", help="static target-arch ffmpeg binary -> /usr/local/bin/ffmpeg")
     p.set_defaults(fn=cmd_assemble)
 
     p = sub.add_parser("manifest")
