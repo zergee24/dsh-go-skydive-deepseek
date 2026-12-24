@@ -181,4 +181,24 @@ class RuntimeUpgradeCompatibilityTest {
             checkLayeredFirstInstall(staging, next, "new", abi)
         }.message)
     }
+
+    @Test fun bundledFfmpegPathsUpgradeFromBothVanillaAndAioPrevious() {
+        for (previousPaths in listOf(ENGINE_PATHS, ENGINE_PATHS_WITH_FFMPEG)) {
+            base.deleteRecursively(); base.mkdirs()
+            installed()
+            val prevInfo = info("old").put("upgrade", descriptor().put("paths", JSONArray(previousPaths)))
+            val nextInfo = info("new").put("upgrade", descriptor().put("paths", JSONArray(ENGINE_PATHS_WITH_FFMPEG)))
+            write("rootfs/etc/dsh-app/runtime.json", prevInfo.toString())
+            write("staging/etc/dsh-app/runtime.json", nextInfo.toString())
+            assertEquals(ENGINE_PATHS_WITH_FFMPEG, checkEngineCompatibility(base, nextInfo, "new", abi).paths)
+        }
+        base.deleteRecursively(); base.mkdirs()
+        installed()
+        val badInfo = info("new").put("upgrade", descriptor().put("paths", JSONArray(ENGINE_PATHS_WITH_FFMPEG + "root")))
+        write("staging/etc/dsh-app/runtime.json", badInfo.toString())
+        val error = assertThrows(RuntimeUpgradeBlocked::class.java) {
+            checkEngineCompatibility(base, badInfo, "new", abi)
+        }
+        assertEquals("runtime_upgrade_blocked:manifest", error.message)
+    }
 }

@@ -223,4 +223,48 @@ class EngineUpgradeTest {
         assertUsers()
         assertEquals("old", File(base, "rootfs.version").readText())
     }
+
+    @Test fun upgradesWithBundledFfmpegFromBothVanillaAndAioLayoutsAndRecovers() {
+        val ffmpegSpec = spec.copy(paths = ENGINE_PATHS_WITH_FFMPEG)
+        for (hadOldFfmpeg in listOf(false, true)) {
+            base.deleteRecursively(); base.mkdirs(); installed()
+            if (hadOldFfmpeg) entry("rootfs", "usr/local/bin/ffmpeg").apply { parentFile!!.mkdirs(); writeText("old-ffmpeg") }
+            entry("staging", "usr/local/bin/ffmpeg").apply { parentFile!!.mkdirs(); writeText("new-ffmpeg") }
+            var hit = false
+            assertThrows(IOException::class.java) {
+                EngineUpgrade(base, sync = {}, afterStep = {
+                    if (!hit && it == "backup:usr/local/bin/corepack") { hit = true; throw IOException("simulated kill") }
+                }).activate("new", ffmpegSpec)
+            }
+            assertTrue(hit)
+            assertEquals(ENGINE_PATHS_WITH_FFMPEG, File(base, "engine.upgrade/paths").readLines())
+            File(base, "staging").deleteRecursively()
+            assertEquals("new", EngineUpgrade(base, sync = {}).recover())
+            assertCurrent()
+            assertEquals("new-ffmpeg", entry("rootfs", "usr/local/bin/ffmpeg").readText())
+        }
+    }
+
+    @Test fun recoverDefaultsToLegacyPathsWhenPathsFileIsAbsent() {
+        installed()
+        assertThrows(IOException::class.java) {
+            EngineUpgrade(base, sync = {}, afterStep = { if (it == "journal") throw IOException("kill") })
+                .activate("new", spec)
+        }
+        File(base, "engine.upgrade/paths").delete()
+        assertEquals("new", EngineUpgrade(base, sync = {}).recover())
+        assertCurrent()
+    }
+
+    @Test fun recoverRejectsUnexpectedJournalPaths() {
+        installed()
+        assertThrows(IOException::class.java) {
+            EngineUpgrade(base, sync = {}, afterStep = { if (it == "journal") throw IOException("kill") })
+                .activate("new", spec)
+        }
+        File(base, "engine.upgrade/paths").writeText((ENGINE_PATHS + "root").joinToString("\n"))
+        val error = assertThrows(RuntimeUpgradeBlocked::class.java) { EngineUpgrade(base, sync = {}).recover() }
+        assertEquals("runtime_upgrade_blocked:transaction", error.message)
+        assertUsers()
+    }
 }

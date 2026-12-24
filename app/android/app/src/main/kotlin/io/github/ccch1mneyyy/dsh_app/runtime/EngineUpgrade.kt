@@ -19,9 +19,14 @@ internal val ENGINE_PATHS = listOf(
     "usr/local/bin/corepack", "usr/local/bin/pnpm", "usr/local/bin/pnpx", "usr/local/bin/pn", "usr/local/bin/pnx",
 )
 
+internal val ENGINE_PATHS_WITH_FFMPEG = ENGINE_PATHS.flatMap { path ->
+    if (path == "usr/local/bin/corepack") listOf(path, "usr/local/bin/ffmpeg") else listOf(path)
+}
+
 internal data class EngineUpgradeSpec(val baseId: String, val ubuntuVersion: String, val paths: List<String>) {
     fun validate() {
-        if (!baseId.matches(Regex("[a-f0-9]{64}")) || ubuntuVersion.isBlank() || paths != ENGINE_PATHS) {
+        if (!baseId.matches(Regex("[a-f0-9]{64}")) || ubuntuVersion.isBlank() ||
+            (paths != ENGINE_PATHS && paths != ENGINE_PATHS_WITH_FFMPEG)) {
             throw RuntimeUpgradeBlocked("manifest")
         }
     }
@@ -70,6 +75,7 @@ internal class EngineUpgrade(
             move(safePath(staging, path), target)
         }
         writeSynced(File(preparing, "version"), version)
+        writeSynced(File(preparing, "paths"), spec.paths.joinToString("\n"))
         writeSynced(File(preparing, "original"), spec.paths.filter { present(File(root, it)) }.joinToString("\n"))
         sync()
         afterStep("prepared")
@@ -90,19 +96,30 @@ internal class EngineUpgrade(
         val version = try { File(pending, "version").readText() }
             catch (_: Exception) { throw RuntimeUpgradeBlocked("transaction") }
         validateVersion(version)
-        val original = try { File(pending, "original").readLines() }
+        val pathsFile = File(pending, "paths")
+        val txPaths = if (present(pathsFile)) {
+            if (!Files.isRegularFile(pathsFile.toPath(), NOFOLLOW_LINKS)) throw RuntimeUpgradeBlocked("transaction")
+            try { pathsFile.readLines() }
             catch (_: Exception) { throw RuntimeUpgradeBlocked("transaction") }
-        if (original.distinct() != original || original.any { it !in ENGINE_PATHS }) {
+        } else {
+            ENGINE_PATHS
+        }
+        if (txPaths != ENGINE_PATHS && txPaths != ENGINE_PATHS_WITH_FFMPEG) {
             throw RuntimeUpgradeBlocked("transaction")
         }
-        for (path in ENGINE_PATHS) {
+        val original = try { File(pending, "original").readLines() }
+            catch (_: Exception) { throw RuntimeUpgradeBlocked("transaction") }
+        if (original.distinct() != original || original.any { it !in txPaths }) {
+            throw RuntimeUpgradeBlocked("transaction")
+        }
+        for (path in txPaths) {
             safePath(root, path)
             safePath(File(pending, "new"), path)
             safePath(File(pending, "old"), path)
         }
         if (Files.deleteIfExists(marker.toPath())) syncDirectory(base)
         afterStep("retired")
-        for (path in ENGINE_PATHS) {
+        for (path in txPaths) {
             val target = safePath(root, path)
             val next = safePath(File(pending, "new"), path)
             val old = safePath(File(pending, "old"), path)
