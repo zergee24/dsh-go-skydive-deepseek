@@ -1421,6 +1421,7 @@ class _CustomBridgeFakeChannel extends SkydiveChannel {
     int? maxDurationSec,
     String? initialPackage,
     bool allowSettings = false,
+    Set<SkydiveGrant> liveGrants = const {},
     bool uiContext = true,
     bool voiceEnabled = false,
     bool voicePlayback = true,
