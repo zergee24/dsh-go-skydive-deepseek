@@ -14,7 +14,7 @@ env:
   TZ: Asia/Shanghai
   FLUTTER_VERSION: 3.47.7
   ANDROID_NDK_VERSION: 28.2.13676358
-  SKYDIVE_PLUGIN_SHA: 802ae4b5fb43533f6ddd97cd824f01d82afb60dd
+  SKYDIVE_PLUGIN_SHA: 657555273fd30b3cea15121663bd78fc7a79fb50
   FFMPEG_TAG: n7.1.3
   GRADLE_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
@@ -180,7 +180,7 @@ jobs:
           rm -rf "$PLUGIN_DIR"
           git clone https://github.com/zergee24/dsh-plugin-skydive-deepseek.git "$PLUGIN_DIR"
           git -C "$PLUGIN_DIR" checkout --detach "$SKYDIVE_PLUGIN_SHA"
-          (cd "$PLUGIN_DIR" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+          (cd "$PLUGIN_DIR" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/)
           rm -rf "$PLUGIN_DIR/.git" "$PLUGIN_DIR/test" "$PLUGIN_DIR/scripts" "$PLUGIN_DIR/docs"
           BAD_NATIVE="$(find "$PLUGIN_DIR/node_modules" -name '*.node' || true)"
           if [ -n "$BAD_NATIVE" ]; then
