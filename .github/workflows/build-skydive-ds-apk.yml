@@ -14,7 +14,7 @@ env:
   TZ: Asia/Shanghai
   FLUTTER_VERSION: 3.47.7
   ANDROID_NDK_VERSION: 28.2.13676358
-  SKYDIVE_PLUGIN_SHA: 45973f14ffe9f448fdaaafc2e5199c13ca378e6c
+  SKYDIVE_PLUGIN_SHA: 2dc203667c79a3f927af803ece9831bc4dc21783
   FFMPEG_TAG: n7.1.3
   GRADLE_OPTS: -Xmx3072m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
