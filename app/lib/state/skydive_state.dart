@@ -26,6 +26,9 @@ class SkydiveTelemetry {
     this.height = 0,
     this.framesSent = 0,
     this.keyFramesSent = 0,
+    this.previewTextureId,
+    this.previewFloating = false,
+    this.previewFailed = false,
     this.rttMs,
     this.topPackage,
   });
@@ -35,8 +38,21 @@ class SkydiveTelemetry {
   final int height;
   final int framesSent;
   final int keyFramesSent;
+  final int? previewTextureId;
+  final bool previewFloating;
+  final bool previewFailed;
   final double? rttMs;
   final String? topPackage;
+
+  SkydiveTelemetry withoutPreview({String? topPackage}) => SkydiveTelemetry(
+    fps: fps,
+    width: width,
+    height: height,
+    framesSent: framesSent,
+    keyFramesSent: keyFramesSent,
+    rttMs: rttMs,
+    topPackage: topPackage ?? this.topPackage,
+  );
 }
 
 class SkydiveActionLogEntry {
@@ -83,6 +99,10 @@ class SkydivePendingConfirm {
 
 const String kDefaultCustomSdUrl = String.fromEnvironment('DSH_DEFAULT_SD_URL', defaultValue: '');
 const String kLocalBridgeSdUrl = 'http://127.0.0.1:8787/realtime/sd';
+const _kDefaultCaptureMode = kDefaultCustomSdUrl == ''
+    ? SkydiveCaptureMode.mainPrivileged
+    : SkydiveCaptureMode.mainA11y;
+const _kDefaultVoiceEnabled = kDefaultCustomSdUrl == '';
 
 class SkydiveState {
   static const _sentinel = Object();
@@ -96,16 +116,17 @@ class SkydiveState {
     this.authNotice,
     this.customSdUrl = kDefaultCustomSdUrl,
     this.useAsExperimentalChannel = false,
-    this.captureMode = SkydiveCaptureMode.backgroundVirtual,
+    this.captureMode = _kDefaultCaptureMode,
     this.speed = SkydiveSpeed.standard,
     this.reasoning = SkydiveReasoning.low,
     this.allowSettings = false,
+    this.liveGrants = const {},
     this.uiContext = true,
     this.drawingEnabled = true,
     this.pointerEnabled = true,
     this.pointerGlides = true,
     this.overlayEnabled = true,
-    this.voiceEnabled = false,
+    this.voiceEnabled = _kDefaultVoiceEnabled,
     this.voicePlayback = true,
     this.activeVoiceEnabled = false,
     this.micMuted = false,
@@ -145,6 +166,7 @@ class SkydiveState {
   final SkydiveSpeed speed;
   final SkydiveReasoning reasoning;
   final bool allowSettings;
+  final Set<SkydiveGrant> liveGrants;
   final bool uiContext;
   final bool drawingEnabled;
   final bool pointerEnabled;
@@ -190,6 +212,7 @@ class SkydiveState {
     SkydiveSpeed? speed,
     SkydiveReasoning? reasoning,
     bool? allowSettings,
+    Set<SkydiveGrant>? liveGrants,
     bool? uiContext,
     bool? drawingEnabled,
     bool? pointerEnabled,
@@ -230,6 +253,7 @@ class SkydiveState {
     speed: speed ?? this.speed,
     reasoning: reasoning ?? this.reasoning,
     allowSettings: allowSettings ?? this.allowSettings,
+    liveGrants: liveGrants ?? this.liveGrants,
     uiContext: uiContext ?? this.uiContext,
     drawingEnabled: drawingEnabled ?? this.drawingEnabled,
     pointerEnabled: pointerEnabled ?? this.pointerEnabled,
@@ -271,6 +295,7 @@ class SkydiveController extends Notifier<SkydiveState> {
   static const _prefCaptureMode = 'skydive_capture_mode_v1';
   static const _prefSpeed = 'skydive_speed_v1';
   static const _prefReasoning = 'skydive_reasoning_v1';
+  static const _prefLiveGrants = 'skydive_live_grants_v1';
   static const _prefAllowSettings = 'skydive_allow_settings_v1';
   static const _prefUiContext = 'skydive_ui_context_v1';
   static const _prefDrawingEnabled = 'skydive_drawing_enabled_v1';
@@ -312,16 +337,17 @@ class SkydiveController extends Notifier<SkydiveState> {
   Future<void> _loadInitial() async {
     var customSdUrl = kDefaultCustomSdUrl;
     var useExperimental = false;
-    var captureMode = SkydiveCaptureMode.backgroundVirtual;
+    SkydiveCaptureMode? captureMode;
     var speed = SkydiveSpeed.standard;
     var reasoning = SkydiveReasoning.low;
     var allowSettings = false;
+    Set<SkydiveGrant> liveGrants = const {};
     var uiContext = true;
     var drawingEnabled = true;
     var pointerEnabled = true;
     var pointerGlides = true;
     var overlayEnabled = true;
-    var voiceEnabled = false;
+    bool? voiceEnabled;
     var voicePlayback = true;
 
     try {
@@ -330,16 +356,19 @@ class SkydiveController extends Notifier<SkydiveState> {
           ? (prefs.getString(_prefCustomSdUrl) ?? '')
           : kDefaultCustomSdUrl;
       useExperimental = prefs.getBool(_prefUseExperimental) ?? false;
-      captureMode = SkydiveCaptureMode.parse(prefs.getString(_prefCaptureMode));
+      final savedMode = prefs.getString(_prefCaptureMode);
+      if (savedMode != null) captureMode = SkydiveCaptureMode.parse(savedMode);
       speed = SkydiveSpeed.parse(prefs.getString(_prefSpeed));
       reasoning = SkydiveReasoning.parse(prefs.getString(_prefReasoning));
       allowSettings = prefs.getBool(_prefAllowSettings) ?? false;
+      final savedGrants = prefs.getStringList(_prefLiveGrants) ?? const <String>[];
+      liveGrants = Set.unmodifiable(SkydiveGrant.values.where((g) => savedGrants.contains(g.name)));
       uiContext = prefs.getBool(_prefUiContext) ?? true;
       drawingEnabled = prefs.getBool(_prefDrawingEnabled) ?? true;
       pointerEnabled = prefs.getBool(_prefPointerEnabled) ?? true;
       pointerGlides = prefs.getBool(_prefPointerGlides) ?? true;
       overlayEnabled = prefs.getBool(_prefOverlayEnabled) ?? true;
-      voiceEnabled = prefs.getBool(_prefVoiceEnabled) ?? false;
+      voiceEnabled = prefs.getBool(_prefVoiceEnabled);
       voicePlayback = prefs.getBool(_prefVoicePlayback) ?? true;
     } on Object {
       // Fall back to defaults if SharedPreferences is unavailable.
@@ -362,6 +391,7 @@ class SkydiveController extends Notifier<SkydiveState> {
       speed: speed,
       reasoning: reasoning,
       allowSettings: allowSettings,
+      liveGrants: liveGrants,
       uiContext: uiContext,
       drawingEnabled: drawingEnabled,
       pointerEnabled: pointerEnabled,
@@ -416,6 +446,7 @@ class SkydiveController extends Notifier<SkydiveState> {
           safetyAlert: resumed ? null : state.safetyAlert,
           phase: phase,
           sessionActive: active,
+          telemetry: resumed ? state.telemetry : state.telemetry.withoutPreview(),
           activeVoiceEnabled: active ? state.activeVoiceEnabled : false,
           micMuted: active ? state.micMuted : false,
           pendingConfirm: active ? state.pendingConfirm : null,
@@ -431,6 +462,9 @@ class SkydiveController extends Notifier<SkydiveState> {
             height: event.height,
             framesSent: event.framesSent,
             keyFramesSent: event.keyFramesSent,
+            previewTextureId: state.phase == 'streaming' ? event.previewTextureId : null,
+            previewFloating: state.phase == 'streaming' && event.previewFloating,
+            previewFailed: state.phase == 'streaming' && event.previewFailed,
             rttMs: event.rttMs ?? state.telemetry.rttMs,
             topPackage: event.topPackage ?? state.telemetry.topPackage,
           ),
@@ -453,6 +487,7 @@ class SkydiveController extends Notifier<SkydiveState> {
       case SkydiveSafetyEvent():
         state = state.copyWith(
           safetyAlert: event,
+          telemetry: event.paused ? state.telemetry.withoutPreview() : state.telemetry,
           phase: event.paused ? 'paused_safety' : state.phase,
         );
       case SkydiveVoiceStateEvent(:final voiceEnabled, :final micMuted, :final speakerMuted):
@@ -513,6 +548,7 @@ class SkydiveController extends Notifier<SkydiveState> {
       case SkydiveReconnectEvent(:final attempt, :final maxAttempts):
         state = state.copyWith(
           phase: 'reconnecting',
+          telemetry: state.telemetry.withoutPreview(),
           reconnectNotice: '网络波动，正在自动重连（$attempt/$maxAttempts）…',
         );
       case SkydiveErrorEvent(:final code, :final message):
@@ -528,17 +564,7 @@ class SkydiveController extends Notifier<SkydiveState> {
           drawingCount: 0,
           reconnectNotice: null,
           lastStopReason: reason,
-          telemetry: topPackage == null
-              ? state.telemetry
-              : SkydiveTelemetry(
-                  fps: state.telemetry.fps,
-                  width: state.telemetry.width,
-                  height: state.telemetry.height,
-                  framesSent: state.telemetry.framesSent,
-                  keyFramesSent: state.telemetry.keyFramesSent,
-                  rttMs: state.telemetry.rttMs,
-                  topPackage: topPackage,
-                ),
+          telemetry: state.telemetry.withoutPreview(topPackage: topPackage),
         );
       case SkydiveUnknownEvent():
         break;
@@ -690,6 +716,12 @@ class SkydiveController extends Notifier<SkydiveState> {
   Future<void> setReasoning(SkydiveReasoning reasoning) async {
     state = state.copyWith(reasoning: reasoning);
     await _savePref((prefs) => prefs.setString(_prefReasoning, reasoning.wire));
+  }
+
+  Future<void> setLiveGrants(Set<SkydiveGrant> grants) async {
+    final saved = Set<SkydiveGrant>.unmodifiable(grants);
+    state = state.copyWith(liveGrants: saved);
+    await _savePref((prefs) => prefs.setStringList(_prefLiveGrants, saved.map((g) => g.name).toList()));
   }
 
   Future<void> setAllowSettings(bool allow) async {
@@ -978,6 +1010,7 @@ class SkydiveController extends Notifier<SkydiveState> {
         maxDurationSec: effectiveMaxDurationSec,
         initialPackage: initialPackage,
         allowSettings: state.allowSettings,
+        liveGrants: once ? const {} : state.liveGrants,
         uiContext: state.uiContext,
         voiceEnabled: voiceLive,
         voicePlayback: state.voicePlayback,
@@ -992,11 +1025,15 @@ class SkydiveController extends Notifier<SkydiveState> {
         final needMic = res.errorCode == 'mic_permission_required';
         state = state.copyWith(
           sessionActive: false,
+          messages: state.sessionId == null ? const [] : state.messages,
           activeVoiceEnabled: false,
           phase: 'idle',
           micPermissionBlocked: needMic ? true : state.micPermissionBlocked,
           voiceNotice: needMic ? '需要麦克风权限才能开启原生实时语音控屏，请前往系统设置开启。' : state.voiceNotice,
-          lastError: res.errorMessage ?? res.errorCode ?? '启动实时会话失败',
+          lastError: switch (res.errorCode) {
+            'forbidden' || 'appNotFound' || 'launchNotVisible' || 'launchDenied' || 'launchCancelled' => res.errorCode,
+            _ => res.errorMessage ?? res.errorCode ?? '启动实时会话失败',
+          },
         );
         return false;
       }
