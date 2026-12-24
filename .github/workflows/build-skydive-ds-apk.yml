@@ -35,7 +35,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xz-utils gpgv curl python3 unzip \
             fonts-noto-cjk fonts-noto-cjk-extra \
-            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make pkg-config qemu-user-static ffmpeg
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross binutils-aarch64-linux-gnu make pkg-config qemu-user-static ffmpeg
           mkdir -p "$RUNNER_TEMP/noto-cjk"
           REG="$(find /usr/share/fonts -name 'NotoSansCJK-Regular.ttc' -print -quit)"
           BOLD="$(find /usr/share/fonts -name 'NotoSansCJK-Bold.ttc' -print -quit)"
@@ -127,7 +127,7 @@ jobs:
               --enable-muxer=image2pipe \
               --enable-protocol=pipe \
               --enable-filter=scale \
-              --enable-swscale
+              --enable-swscale || { tail -n 80 ffbuild/config.log >&2; exit 1; }
             make -j"$(nproc)" ffmpeg
             aarch64-linux-gnu-strip ffmpeg
             cp ffmpeg "$FFMPEG_BIN"
