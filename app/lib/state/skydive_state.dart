@@ -102,7 +102,7 @@ const String kLocalBridgeSdUrl = 'http://127.0.0.1:8787/realtime/sd';
 const _kDefaultCaptureMode = kDefaultCustomSdUrl == ''
     ? SkydiveCaptureMode.mainPrivileged
     : SkydiveCaptureMode.mainA11y;
-const _kDefaultVoiceEnabled = kDefaultCustomSdUrl == '';
+const _kDefaultVoiceEnabled = true;
 
 class SkydiveState {
   static const _sentinel = Object();
